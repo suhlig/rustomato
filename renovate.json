@@ -18,6 +18,24 @@
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "assignees": ["suhlig"]
+    },
+    {
+      "description": "GitHub Actions are pinned to commit SHAs; auto-merge digest updates, which keep the tag named in the trailing comment. If checks fail, the digest assignment rule still adds suhlig.",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "Digest updates pin a moving tag to a commit, which often has no release timestamp. With the global minimumReleaseAge, the renovate/stability-days check would stay pending forever; treat a missing timestamp as stable.",
+      "matchUpdateTypes": ["digest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "Assign digest and pin updates so a failing one reaches a human. Renovate skips the assignment while an automerge-enabled PR is green (assignAutomerge defaults to false), and adds it when checks fail.",
+      "matchUpdateTypes": ["digest", "pin"],
+      "assignees": ["suhlig"]
     }
   ]
 }
