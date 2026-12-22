@@ -1,6 +1,5 @@
 use rusqlite::Result;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::types::{ToSql, ToSqlOutput};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 use std::collections::HashSet;
 use std::fmt;
 use std::str::FromStr;
@@ -224,10 +223,10 @@ impl fmt::Display for Kind {
 }
 
 impl ToSql for Kind {
-    fn to_sql(&self) -> Result<ToSqlOutput<'_>> {
+    fn to_sql(&self, a: Assign) -> Result<()> {
         match self {
-            Kind::Pomodoro => Ok(ToSqlOutput::from("pomodoro")),
-            Kind::Break => Ok(ToSqlOutput::from("break")),
+            Kind::Pomodoro => a.assign_transient_text("pomodoro"),
+            Kind::Break => a.assign_transient_text("break"),
         }
     }
 }
