@@ -159,7 +159,8 @@ Using 15-minute long break after 4 pomodori
    instead of percentage:
    - Timer expired → send `false` on channel.
    - `CTRLC_PRESSED` atomic flag → send `true` on channel.
-6. **Finish/Cancel** — depending on kind and whether Ctrl-C was pressed:
+6. **Too-short check** — if the session lasted less than `MIN_RECORDED_SESSION_SECS` (120 seconds, measured as wall-clock elapsed time), it is considered a user error: the row is deleted from the database, no finish/cancel hooks run, and `SchedulingError::TooShort` is returned. The same discard rule applies to force-closed active sessions.
+7. **Finish/Cancel** — depending on kind and whether Ctrl-C was pressed:
    - Pomodoro + Ctrl-C → cancel (`cancelled_at`, before/after hooks).
    - Pomodoro + timeout → finish (`finished_at`, before/after hooks).
    - Break (any exit) → finish (before/after hooks; Ctrl-C does NOT cancel
@@ -169,13 +170,21 @@ Using 15-minute long break after 4 pomodori
 
 A single `ctrlc` handler is installed once (via `Once`) for the process lifetime. It sets an `AtomicBool` which the timer thread polls. This avoids re-registering handlers and keeps the signal-safe code minimal.
 
+### `start` command (auto-selection)
+
+`rustomato start` picks the next session automatically: if nothing is in flight, it starts a **break** when the most recently ended entry is a finished pomodoro whose `finished_at` is less than the auto-selected break duration ago (5 or 15 minutes, following the same consecutive-pomodoro rule as `break start`); otherwise it starts a **pomodoro**. It accepts `--duration` (overrides the default or auto-calculated duration) and `--force` (closes out an active session first). If another session is active and `--force` was not given, it fails with the existing `AlreadyRunning` error.
+
+### Very short sessions
+
+A session whose elapsed wall-clock duration is under 2 minutes is treated as a user error and is not recorded: the database row is removed instead of being finished or cancelled. This applies to all live sessions (`pomodoro start`, `break start`, `rustomato start`, and cancelling an active session). `pomodoro log` / `break log` are explicit records and are not subject to this check.
+
 ### `--force` flag
 
-Present on both `pomodoro start` and `break start`. When used:
+Present on `pomodoro start`, `break start`, and `start`. When used:
 
 1. The currently active schedulable's process is killed if alive.
-2. Its DB entry is closed out (cancelled for pomodoro, finished for break).
-3. The hooks for that close-out are run.
+2. Its DB entry is closed out (cancelled for pomodoro, finished for break), or deleted if it lasted less than 2 minutes.
+3. The hooks for that close-out are run (unless the entry was discarded as too short).
 4. A new schedulable starts normally.
 
 This addresses the stale-PID problem: if the process died without cleaning up, `--force` clears the stale entry so a new one can be created.
@@ -257,6 +266,7 @@ Uses `clap` with derive macros.
 rustomato
   [--verbose] [--no-hooks] [--version]
   init
+  start    [--duration MIN] [--force]
   status
   journal
   pomodoro
@@ -310,13 +320,14 @@ rustomato
 
 ## Testing Strategy
 
-Three test suites, all run by `cargo test`:
+All test suites are run by `cargo test`:
 
 | Suite | File | Scope | Pattern |
 |---|---|---|---|
 | **Unit** (in `lib.rs`) | `src/hooks.rs` | Hook execution logic | Pure function tests with `tempfile` temp dirs, `assert_matches!` |
 | **Integration** | `tests/integration_tests.rs` | `Repository` (DB) | In-memory SQLite (`file::memory:`), direct `Repository` calls |
 | **Hook Integration** | `tests/hooks_integration_tests.rs` | `Scheduler` with hooks | In-memory DB + `tempfile` dir for hook scripts, uses `Scheduler::new` |
+| **Start Selection** | `tests/start_tests.rs` | `Scheduler::next_kind_at` | In-memory DB, fixed local timestamps, direct `Scheduler` calls |
 | **Acceptance** | `tests/acceptance_tests.rs` | Full binary (CLI) | `assert_cmd::Command::cargo_bin`, temp dir as `RUSTOMATO_ROOT`, `predicates` for stdout/stderr assertions |
 
 ### Guidelines

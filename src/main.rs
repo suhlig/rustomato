@@ -2,7 +2,7 @@ use clap::{Args, CommandFactory, Parser, crate_version};
 use clap_complete::{Shell, generate};
 use rustomato::hooks;
 use rustomato::persistence::Repository;
-use rustomato::scheduling::{Scheduler, SchedulingError};
+use rustomato::scheduling::{Scheduler, SchedulingError, auto_break_minutes};
 use rustomato::{InterruptionKind, Kind, Schedulable, Status, abbreviate_uuids, format_timestamp};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ struct Opts {
 enum SubCommands {
     /// Initialize the rustomato root directory with sample hooks
     Init(InitCommand),
+    /// Start the next session: a break right after a pomodoro, otherwise a pomodoro
+    Start(StartCommand),
     Pomodoro(PomodoroCommand),
     Break(BreakCommand),
     Status(StatusCommand),
@@ -47,6 +49,19 @@ enum SubCommands {
 /// Initialize rustomato
 #[derive(Parser)]
 struct InitCommand {}
+
+/// Start the next session — a break if the last pomodoro just finished,
+/// otherwise a pomodoro.
+#[derive(Parser)]
+struct StartCommand {
+    /// How many minutes this session should last (default depends on the session kind)
+    #[clap(short, long, value_name = "DURATION")]
+    duration: Option<u8>,
+
+    /// Cancel whatever may currently be running before starting the session
+    #[clap(short, long)]
+    force: bool,
+}
 
 /// Show the man page
 #[derive(Parser)]
@@ -463,6 +478,7 @@ fn main() {
 
     let result = match subcmd {
         SubCommands::Init(_) => unreachable!(), // handled above
+        SubCommands::Start(ref opts) => cmd_start(&scheduler, opts, pid, verbose),
         SubCommands::Pomodoro(pomodoro_options) => match pomodoro_options.subcmd {
             PomodoroCommands::Start(ref opts) => cmd_pomodoro_start(&scheduler, opts, pid, verbose),
             PomodoroCommands::Interrupt(ref opts) => {
@@ -554,6 +570,55 @@ fn main() {
 }
 
 // ── Command handlers ────────────────────────────────────────────
+
+fn cmd_start(
+    scheduler: &Scheduler,
+    opts: &StartCommand,
+    pid: u32,
+    verbose: bool,
+) -> Result<i32, CliError> {
+    if opts.force {
+        scheduler.force_close_active()?;
+    } else if let Some(active) = scheduler
+        .repo()
+        .active()
+        .map_err(|e| CliError::Failure(e.to_string()))?
+    {
+        return Err(SchedulingError::AlreadyRunning(active.pid).into());
+    }
+
+    let kind = scheduler.next_kind()?;
+    let duration = match kind {
+        Kind::Pomodoro => opts.duration.map_or(25, i64::from),
+        Kind::Break => match opts.duration {
+            Some(d) => i64::from(d),
+            None => {
+                let count = scheduler.repo().consecutive_pomodoro_count().unwrap_or(0);
+                let minutes = auto_break_minutes(count);
+                if verbose && minutes == 15 {
+                    eprintln!("Using 15-minute long break after {} pomodori", count);
+                }
+                minutes
+            }
+        },
+    };
+    let schedulable = Schedulable::new(pid, kind, duration);
+    if verbose {
+        println!("Starting {}", schedulable);
+    }
+    match scheduler.run(schedulable, false) {
+        Ok(completed) => {
+            if verbose {
+                println!("\n{}", completed);
+            }
+            match (completed.kind, completed.status()) {
+                (Kind::Pomodoro, Status::Cancelled) => Ok(1),
+                _ => Ok(0),
+            }
+        }
+        Err(err) => Err(err.into()),
+    }
+}
 
 fn cmd_pomodoro_start(
     scheduler: &Scheduler,
@@ -762,14 +827,11 @@ fn cmd_break_start(
         Some(d) => d as i64,
         None => {
             let count = scheduler.repo().consecutive_pomodoro_count().unwrap_or(0);
-            if count > 0 && count % 4 == 0 {
-                if verbose {
-                    eprintln!("Using 15-minute long break after {} pomodori", count);
-                }
-                15
-            } else {
-                5
+            let minutes = auto_break_minutes(count);
+            if verbose && minutes == 15 {
+                eprintln!("Using 15-minute long break after {} pomodori", count);
             }
+            minutes
         }
     };
     let bk = Schedulable::new(pid, Kind::Break, duration);

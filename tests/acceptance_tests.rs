@@ -2,6 +2,8 @@ mod acceptance_tests {
     use assert_cmd::Command;
     use predicates::prelude::*;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
     use tempfile::tempdir;
 
     /// Helper: create a `Command` that runs the `rustomato` binary with a clean
@@ -2136,6 +2138,191 @@ mod acceptance_tests {
             .assert()
             .success()
             .stdout(predicate::str::contains("completed"));
+    }
+
+    // --- start (smart selection) --------------------------------------------
+
+    /// Install before-start hooks that record which kind was selected and abort
+    /// before the timer would run.
+    fn setup_start_probe(root: &Path, marker: &Path) {
+        for (event, kind) in [
+            ("before-start-pomodoro", "pomodoro"),
+            ("before-start-break", "break"),
+        ] {
+            let path = root.join("hooks").join(event);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/usr/bin/env sh\necho '{}' > '{}'\nexit 1\n",
+                    kind,
+                    marker.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    fn seed_finished_pomodoro(root: &Path, started_at: i64, finished_at: i64) {
+        use rustomato::persistence::Repository;
+        use rustomato::{Kind, Schedulable};
+        let db_path = root.join("data.db");
+        let repo = Repository::new(&db_path.to_string_lossy());
+        let mut pom = Schedulable::new(0, Kind::Pomodoro, 25);
+        pom.started_at = started_at;
+        pom.finished_at = finished_at;
+        repo.save_external_finished(&pom)
+            .expect("seeding finished pomodoro");
+    }
+
+    #[test]
+    fn start_with_no_entries_picks_pomodoro() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        setup_start_probe(dir.path(), &marker);
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("start")
+            .assert()
+            .failure()
+            .code(predicate::eq(1));
+
+        assert_eq!(std::fs::read_to_string(marker).unwrap().trim(), "pomodoro");
+    }
+
+    #[test]
+    fn start_after_recent_finished_pomodoro_picks_break() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        setup_start_probe(dir.path(), &marker);
+        let now = rustomato::now();
+        seed_finished_pomodoro(dir.path(), now - 25 * 60 - 60, now - 60);
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("start")
+            .assert()
+            .failure()
+            .code(predicate::eq(1));
+
+        assert_eq!(std::fs::read_to_string(marker).unwrap().trim(), "break");
+    }
+
+    #[test]
+    fn start_after_old_finished_pomodoro_picks_pomodoro() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        setup_start_probe(dir.path(), &marker);
+        let now = rustomato::now();
+        seed_finished_pomodoro(dir.path(), now - 25 * 60 - 600, now - 600);
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("start")
+            .assert()
+            .failure()
+            .code(predicate::eq(1));
+
+        assert_eq!(std::fs::read_to_string(marker).unwrap().trim(), "pomodoro");
+    }
+
+    #[test]
+    fn start_after_recent_break_picks_pomodoro() {
+        use rustomato::persistence::Repository;
+        use rustomato::{Kind, Schedulable};
+
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        setup_start_probe(dir.path(), &marker);
+        let now = rustomato::now();
+        let db_path = dir.path().join("data.db");
+        let repo = Repository::new(&db_path.to_string_lossy());
+        let mut brk = Schedulable::new(0, Kind::Break, 5);
+        brk.started_at = now - 5 * 60 - 60;
+        brk.finished_at = now - 60;
+        repo.save_external_finished(&brk).expect("seeding break");
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("start")
+            .assert()
+            .failure()
+            .code(predicate::eq(1));
+
+        assert_eq!(std::fs::read_to_string(marker).unwrap().trim(), "pomodoro");
+    }
+
+    #[test]
+    fn start_fails_when_something_is_active() {
+        use rustomato::persistence::Repository;
+        use rustomato::{Kind, Schedulable};
+
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("data.db");
+        {
+            let repo = Repository::new(&db_path.to_string_lossy());
+            let mut pom = Schedulable::new(std::process::id(), Kind::Pomodoro, 25);
+            pom.started_at = rustomato::now();
+            repo.save(&pom).expect("seeding active pomodoro");
+        }
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("--no-hooks")
+            .arg("start")
+            .assert()
+            .failure()
+            .code(predicate::eq(1))
+            .stderr(predicate::str::contains("already running"));
+    }
+
+    #[test]
+    fn very_short_pomodoro_is_not_recorded() {
+        let dir = tempdir().unwrap();
+        let exe = env!("CARGO_BIN_EXE_rustomato");
+
+        let child = std::process::Command::new(exe)
+            .env("RUSTOMATO_ROOT", dir.path())
+            .env_remove("RUSTOMATO_DATABASE_URL")
+            .args(["--no-hooks", "pomodoro", "start", "--duration", "25"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawning rustomato");
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let status = rustomato()
+                .env("RUSTOMATO_ROOT", dir.path())
+                .arg("status")
+                .output()
+                .unwrap();
+            if String::from_utf8_lossy(&status.stdout).contains("is active") {
+                break;
+            }
+            assert!(Instant::now() < deadline, "session never became active");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        unsafe {
+            libc::kill(child.id() as i32, libc::SIGINT);
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("not recorded"),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        rustomato()
+            .env("RUSTOMATO_ROOT", dir.path())
+            .arg("list")
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("No entries found"));
     }
 
     // --- missing RUSTOMATO_ROOT directory -----------------------------------

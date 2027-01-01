@@ -10,6 +10,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
+/// Sessions shorter than this (elapsed wall-clock seconds) are considered a
+/// user error and are removed from the database instead of being recorded.
+pub const MIN_RECORDED_SESSION_SECS: i64 = 120;
+
+/// Auto-selected break duration in minutes for the given number of consecutive
+/// finished pomodori.
+pub fn auto_break_minutes(consecutive_pomodoros: i64) -> i64 {
+    if consecutive_pomodoros > 0 && consecutive_pomodoros % 4 == 0 {
+        15
+    } else {
+        5
+    }
+}
+
 static CTRLC_INIT: Once = Once::new();
 static CTRLC_PRESSED: AtomicBool = AtomicBool::new(false);
 
@@ -39,6 +53,7 @@ pub enum SchedulingError {
     NothingToAnnotate,
     NothingToCancel,
     CannotResolveTarget(String),
+    TooShort,
 }
 
 impl fmt::Display for SchedulingError {
@@ -67,6 +82,13 @@ impl fmt::Display for SchedulingError {
             }
             SchedulingError::NothingToCancel => {
                 write!(f, "nothing active to cancel")
+            }
+            SchedulingError::TooShort => {
+                write!(
+                    f,
+                    "session lasted less than {} minutes; not recorded",
+                    MIN_RECORDED_SESSION_SECS / 60
+                )
             }
         }
     }
@@ -252,8 +274,71 @@ impl Scheduler {
         let active = self.repo.active().map_err(map_exec_err)?;
 
         let mut schedulable = active.ok_or(SchedulingError::NothingToCancel)?;
+        if self.discard_if_too_short(&schedulable)? {
+            return Err(SchedulingError::TooShort);
+        }
         self.close_out(&mut schedulable)?;
         Ok(schedulable)
+    }
+
+    /// Whether `rustomato start` should start a pomodoro or a break: a break is
+    /// chosen when the most recently ended entry is a finished pomodoro that
+    /// finished less than the auto-selected break duration ago.
+    pub fn next_kind_at(&self, now_ts: i64) -> Result<Kind, SchedulingError> {
+        let Some(last) = self.repo.most_recently_ended().map_err(map_exec_err)? else {
+            return Ok(Kind::Pomodoro);
+        };
+        if last.kind != Kind::Pomodoro || last.finished_at == 0 {
+            return Ok(Kind::Pomodoro);
+        }
+        let count = self
+            .repo
+            .consecutive_pomodoro_count_at(now_ts)
+            .map_err(map_exec_err)?;
+        let break_secs = auto_break_minutes(count) * 60;
+        let since = now_ts - last.finished_at;
+        if since >= 0 && since < break_secs {
+            Ok(Kind::Break)
+        } else {
+            Ok(Kind::Pomodoro)
+        }
+    }
+
+    /// Like [`next_kind_at`](Self::next_kind_at), using the current time.
+    pub fn next_kind(&self) -> Result<Kind, SchedulingError> {
+        self.next_kind_at(crate::now())
+    }
+
+    /// Remove a live session that lasted less than [`MIN_RECORDED_SESSION_SECS`].
+    /// Returns `true` if the row was discarded.
+    fn discard_if_too_short(&self, schedulable: &Schedulable) -> Result<bool, SchedulingError> {
+        let elapsed = crate::now() - schedulable.started_at;
+        if elapsed < MIN_RECORDED_SESSION_SECS {
+            self.repo.delete(schedulable.uuid).map_err(map_exec_err)?;
+            if self.verbose {
+                eprintln!(
+                    "Discarding {} that lasted only {}s (minimum {}s)",
+                    schedulable.kind, elapsed, MIN_RECORDED_SESSION_SECS
+                );
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Kill and close out whatever is currently active, if anything.
+    pub fn force_close_active(&self) -> Result<Option<Schedulable>, SchedulingError> {
+        let Some(mut active) = self.repo.active().map_err(map_exec_err)? else {
+            return Ok(None);
+        };
+        if super::pid_is_alive(active.pid) {
+            eprintln!("Killing active pid {} ...", active.pid);
+            super::kill_process(active.pid);
+        }
+        if !self.discard_if_too_short(&active)? {
+            self.close_out(&mut active)?;
+        }
+        Ok(Some(active))
     }
 
     /// Cancel a specific pomodoro or break identified by `--target`.
@@ -434,13 +519,8 @@ impl Scheduler {
         schedulable.started_at = crate::now();
 
         // --- force: kill any existing active schedulable, then close it out ---
-        if force && let Ok(Some(mut active)) = self.repo.active() {
-            // Kill the process if it's still alive
-            if super::pid_is_alive(active.pid) {
-                eprintln!("Killing active pid {} ...", active.pid);
-                super::kill_process(active.pid);
-            }
-            self.close_out(&mut active)?;
+        if force {
+            self.force_close_active()?;
         }
 
         // --- before-start-{kind} ---
@@ -479,6 +559,10 @@ impl Scheduler {
             schedulable.duration,
             schedulable.kind,
         );
+
+        if self.discard_if_too_short(&schedulable)? {
+            return Err(SchedulingError::TooShort);
+        }
 
         if schedulable.kind == Kind::Pomodoro && cancelled {
             // Ctrl-C during a pomodoro → cancel

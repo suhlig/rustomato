@@ -3,6 +3,7 @@
 # Usage
 
 ```command
+$ rustomato start                    # Starts the next session: a break right after a pomodoro, otherwise a pomodoro.
 $ rustomato pomodoro start           # Starts a new Pomodoro.
 $ rustomato pomodoro interrupt       # Records an interruption on the active (or most recently finished) Pomodoro.
 $ rustomato pomodoro annotate <text> # Annotates the active, or the most recently completed, Pomodoro with the given text.
@@ -56,6 +57,10 @@ Following the classic Pomodoro Technique (Cirillo), `break start` automatically 
 The counter resets after a long break (`duration >= 10`) or at midnight. Short breaks (`duration < 10`) do not reset the counter — they extend the current set. Only finished pomodori count toward the total; cancelled and stale entries are ignored.
 
 Pass `--duration` explicitly to override the auto-calculated duration.
+
+`rustomato start` selects the next session automatically: if nothing is currently running, it starts a break when the most recently ended entry is a finished pomodoro that ended less than the auto-calculated break duration ago; otherwise it starts a pomodoro. It accepts `--duration` and `--force` like the explicit start commands.
+
+Live sessions that last less than 2 minutes (measured as elapsed wall-clock time) are considered a user error and are not recorded; the entry is removed from the database instead of being finished or cancelled. Externally logged sessions (`pomodoro log` / `break log`) are explicit records and are not subject to this check.
 
 # Target Selection
 
