@@ -4,6 +4,94 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2027-01-01
+
+### Added
+
+- Add link to annotations
+- Add delete command
+- Add smart start command and discard very short sessions
+
+### Changed
+
+- Fix indentation
+- Fix missing closure of pre block
+- Move annotations to separate file
+- Update man page
+- Fix completion time detection
+- Various refactorings
+- Compact yml files
+- More refactorings
+- Update Rust crate uuid to v1.23.2 (#8)
+- Update Rust crate chrono to v0.4.45 (#9)
+- Update Rust crate rusqlite to v0.40.1 (#10)
+- Update Rust crate uuid to v1.23.3 (#11)
+- Update actions/checkout action to v7 (#12)
+- Update Rust crate uuid to v1.23.4 (#13)
+- Update Rust crate indicatif to v0.18.5 (#14)
+- Update Rust crate clap_complete to v4.6.6 (#15)
+- Update Rust crate indicatif to v0.18.6 (#17)
+- Update Rust crate clap_complete to v4.6.7 (#16)
+- Update mislav/bump-homebrew-formula-action action to v4.2 (#18)
+- Update Rust crate uuid to v1.23.5 (#19)
+- Update Rust crate clap to v4.6.2 (#20)
+- Update Rust crate uuid to ~1.24.0 (#21)
+- Update Rust crate clap to v4.6.3 (#22)
+- Update Rust crate libc to v0.2.187 (#23)
+- Update Rust crate libc to v0.2.188 (#24)
+- Update Rust crate libc to v0.2.189 (#26)
+- Update Rust crate clap to v4.6.4 (#25)
+- Update Rust crate clap_complete to v4.6.8 (#27)
+- Update Rust crate clap to v4.6.5 (#28)
+- Update Rust crate clap to v4.6.6 (#29)
+- Update Rust crate clap_complete to v4.6.9 (#30)
+- Update Rust crate rusqlite to v0.40.2 (#31)
+- Update Rust crate uuid to v1.24.1 (#32)
+- Update Rust crate uuid to ~1.25.0 (#33)
+- Update Rust crate uuid to ~1.26.0 (#34)
+- Consolidate CLI, scheduler, and persistence
+- Expand pre-commit hook coverage
+- Update Rust crate clap_mangen to 0.3 (#35)
+- Update Rust crate dirs to v7 (#36)
+- Update Rust crate uuid to v1.26.1 (#37)
+- Update Rust crate clap to v4.6.7 (#38)
+- Update Rust crate clap_complete to v4.6.10 (#39)
+- Update Rust crate uuid to ~1.27.0 (#42)
+- Update Rust crate clap_complete to v4.6.11 (#40)
+- Update Rust crate libc to v0.2.190 (#41)
+- Update Rust crate uuid to ~1.28.0 (#43)
+- Update Rust crate libc to v0.2.191 (#44)
+- Configure Renovate to assign minor and major updates for review
+- Assign updates that require review to suhlig
+- Update Rust crate uuid to ~1.29.0 (#45)
+- Update Rust crate rusqlite to ~0.41.0 (#46)
+- Update Rust crate rusqlite to v0.41.1 (#47)
+- Drop unused tempfile and url dependencies
+- Update Rust crate uuid to v1.29.2 (#48)
+- Update Rust crate rusqlite to ~0.42.0 (#49)
+- Update Rust crate rusqlite to ~0.43.0 (#50)
+- Update Rust crate clap to v4.6.8 (#51)
+- Update Rust crate clap_complete to v4.6.12 (#52)
+- Update Rust crate clap_mangen to v0.3.4 (#53)
+- Update Rust crate uuid to v1.29.3 (#54)
+- Update Rust crate ctrlc to v3.5.3 (#55)
+- Update Rust crate clap to v4.6.9 (#56)
+- Update Rust crate built to 0.9.0 (#57)
+- Update Rust crate clap to v4.6.10 (#58)
+- Update Rust crate ctrlc to v3.5.4 (#60)
+- Update Rust crate chrono to v0.4.46 (#61)
+- Update Rust crate rusqlite to ~0.44.0 (#62)
+- Update Rust crate libc to v0.2.192 (#63)
+- Update Rust crate uuid to ~1.30.0 (#64)
+
+### Fixed
+
+- Notify on digest updates that cannot automerge (#59)
+
+### Removed
+
+- Remove TODOs
+
 ## [2.1.1] - 2026-05-31
 
 ### Changed
